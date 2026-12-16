@@ -17,7 +17,7 @@ It proves: this chip and this serial were recorded on Bitcoin, the tile was born
 
 It doesn't prove ownership. The record is not a coin, not a token and not a title deed. Bitcoin doesn't know who owns the tile, and the record can't be sold or sent. Whoever holds the tile holds the tile; the owner key (below) only shows that the chip in front of you is the one that was made, not a copy.
 
-Status: being built (December 2026). The first numbered tile is BTC 001.
+Status: v1 (December 2026). The first numbered tile is BTC 001; how it was made, step by step: https://bonzerboys.com/lab-notes/how-we-wrote-a-tile-into-bitcoin
 
 ## Three ways to verify
 
