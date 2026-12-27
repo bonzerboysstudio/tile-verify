@@ -158,7 +158,7 @@ def main():
             out = cli("new")[1]
             words = [w for ln in out.splitlines() if ln.startswith("   ") and ". " in ln
                      for w in ln.split() if not w.rstrip(".").isdigit()]
-            return " ".join(words), next(w for w in out.split() if w.startswith("bcrt1p"))
+            return " ".join(words), next(w for w in out.split() if w.startswith("bcrt1q"))
         kw, ka = new_key()
         bw, ba = new_key()
         code, _, err = cli("claim", birth, "001", "--to", ka, "--fee-rate", "2", typed="ff" * 16 + "\ny\n")
@@ -255,6 +255,15 @@ def main():
         cli("watch", f"{tmp}/ownnode.json", *hook, "--node", RPC, env=env)
         expect(len(got) == 1 and got[0][1]["owner_address"] == ka, "reported on the next run")
         srv.shutdown()
+
+        step("An owner with another wallet: Bitcoin Core's own, without owner.py")
+        theirs = wallet.call("getnewaddress", ["", "bech32"])
+        cli("give", birth, "001", "--to", theirs, "--fee-rate", "2", typed=kw + "\ny\n")
+        mine()
+        coin = wallet.call("listunspent", [1, 999, [theirs]])[0]
+        wallet.call("sendall", [[ba], None, "unset", 2, {"inputs": [{"txid": coin["txid"], "vout": coin["vout"]}]}])
+        mine()
+        expect(f"Owner today: {ba}" in cli("who", birth, "001")[1], "it holds the tile and passes it on: one coin in, one address out")
 
         step("The history of tile 001")
         print("      " + cli("who", birth, "001")[1].replace("\n", "\n      ").rstrip())

@@ -82,6 +82,8 @@ class Tile:
     batch: str
     uid: str
     maker: list[str]        # scriptPubKeys that signed the birth transaction
+    height: int = 0         # the block of the birth transaction and its place in it
+    pos: int = 0
 
 
 @dataclass
@@ -124,7 +126,7 @@ def read_birth(tx: Tx, serial: str) -> Tile:
         for ln in lines[1:]:
             s, _, uid = ln.partition(" ")
             if s == serial and UID_RE.match(uid):
-                return Tile(tx.txid, serial, head[1], uid, sorted({spk for _, _, spk in tx.vin}))
+                return Tile(tx.txid, serial, head[1], uid, sorted({spk for _, _, spk in tx.vin}), tx.height, tx.pos)
     raise OwnerError(f"transaction {tx.txid} is not the birth record of tile {serial}")
 
 
@@ -134,19 +136,18 @@ def opening(tile: Tile, tx: Tx) -> Optional[Step]:
     transaction itself or in a later one. The caller takes the first one on the chain."""
     if tx.height is None:
         return None
-    if tx.txid != tile.txid and not any(spk in tile.maker for _, _, spk in tx.vin):
+    if tx.txid != tile.txid and ((tx.height, tx.pos) < (tile.height, tile.pos)
+                                 or not any(spk in tile.maker for _, _, spk in tx.vin)):
         return None
+    taken = set()
     for note in notes(tx):
         lines = note.split("\n")
-        if lines[0].split(" ")[1:2] != [tile.batch]:
-            continue
-        taken = set()
         for ln in lines[1:]:
             m = OWN_RE.match(ln)
             if not m or int(m[3]) in taken or not can_hold(tx, int(m[3])):
                 continue
             taken.add(int(m[3]))
-            if m[2] == tile.serial:
+            if m[2] == tile.serial and lines[0].split(" ")[1:2] == [tile.batch]:
                 o = tx.vout[int(m[3])]
                 return Step("ready" if m[1] == "key" else "owned", tx.txid, int(m[3]), tx.height, tx.pos, tx.time, o.spk, o.value)
     return None
@@ -192,6 +193,11 @@ class Explorer:
     def pos(self, txid: str) -> int:
         return int(self.api._get(f"/tx/{txid}/merkle-proof").json()["pos"])
 
+    def birth(self, txid: str, serial: str) -> Tile:
+        t = self.tx(txid)
+        t.pos = self.pos(txid) if t.height is not None else 0
+        return read_birth(t, serial)
+
     def spender(self, txid: str, vout: int) -> Optional[Tx]:
         j = self.api._get(f"/tx/{txid}/outspend/{vout}").json()
         return self.tx(j["txid"]) if j.get("spent") else None
@@ -204,6 +210,8 @@ class Explorer:
                 page = self.api._get(f"/address/{addr}/txs/chain{last}").json()
                 for j in page:
                     t = self._tx(j)
+                    if t.height == tile.height:
+                        t.pos = self.pos(t.txid)
                     if t.height is not None and t.height <= max_height and opening(tile, t):
                         found[t.txid] = t
                 if len(page) < 25:
@@ -282,12 +290,12 @@ def sheet_key(owner_key: bytes, uid: str) -> ec.PrivateKey:
 
 
 def words_key(words: str, network: str, index: int = 0) -> ec.PrivateKey:
-    """BIP86, m/86'/0'/0'/0/index: Sparrow and other wallets show the same address for the same words."""
+    """BIP84, m/84'/0'/0'/0/index: Sparrow and other wallets show the same address for the same words."""
     words = " ".join(words.lower().split())
     if not bip39.mnemonic_is_valid(words):
         raise OwnerError("these words are not a valid key: check the spelling and the order")
     root = bip32.HDKey.from_seed(bip39.mnemonic_to_seed(words))
-    return root.derive(f"m/86h/{0 if network == 'mainnet' else 1}h/0h/0/{index}").key
+    return root.derive(f"m/84h/{0 if network == 'mainnet' else 1}h/0h/0/{index}").key
 
 
 def address(spk: str, network: str) -> str:
@@ -308,7 +316,9 @@ def spk_of(addr: str, network: str) -> str:
 
 
 def key_spk(key: ec.PrivateKey) -> str:
-    return script.p2tr(key.get_public_key()).data.hex()
+    """A bc1q address: it shows a hash of the public key, not the key itself, until the coin moves. That is what keeps
+    a coin that lies still out of reach of a quantum computer; bc1p (taproot) shows the key from the first day."""
+    return script.p2wpkh(key.get_public_key()).data.hex()
 
 
 # =========================================================================== moving the tile
@@ -316,7 +326,7 @@ def key_spk(key: ec.PrivateKey) -> str:
 def build_move(key: ec.PrivateKey, coins: list[tuple[str, int, int]], to_spk: str, rate: float,
                note: str = "") -> tuple[Transaction, int]:
     """coins[0] is the ownership coin, any others are extra postage at the same address. Output 0 is the new owner."""
-    spk = script.p2tr(key.get_public_key())
+    pub, spk = key.get_public_key(), script.Script(bytes.fromhex(key_spk(key)))
     total = sum(v for _, _, v in coins)
     outs = [TransactionOutput(total, script.Script(bytes.fromhex(to_spk)))]
     if note:
@@ -327,19 +337,18 @@ def build_move(key: ec.PrivateKey, coins: list[tuple[str, int, int]], to_spk: st
         outs.append(TransactionOutput(0, script.Script(b"\x6a" + push + data)))
     tx = Transaction(2, [TransactionInput(bytes.fromhex(t), n, sequence=SEQUENCE_RBF) for t, n, _ in coins], outs)
     base = len(tx.serialize())
-    weight = base * 4 + 2 + 66 * len(coins)
+    weight = base * 4 + 2 + 108 * len(coins)     # the longest signature there is, and the public key
     fee = math.ceil(math.ceil(weight / 4) * rate)
     if total - fee < SMALLEST_COIN:
         raise OwnerError(f"the ownership coin holds {total} sats, too little for a fee of {fee}. Wait for lower fees, "
                          "or send a few thousand sats to the same address and add them with --topup TXID:OUTPUT")
     tx.vout[0].value = total - fee
-    tweaked = key.taproot_tweak(b"")
-    for i in range(len(coins)):
-        digest = tx.sighash_taproot(i, [spk] * len(coins), [v for _, _, v in coins], SIGHASH.DEFAULT)
-        sig = tweaked.schnorr_sign(digest)
-        if not ec.PublicKey.from_xonly(spk.data[2:]).schnorr_verify(sig, digest):
+    for i, (_, _, value) in enumerate(coins):
+        digest = tx.sighash_segwit(i, script.p2pkh(pub), value, SIGHASH.ALL)
+        sig = key.sign(digest)
+        if not pub.verify(sig, digest):
             raise OwnerError("the signature did not check out; nothing was sent")
-        tx.vin[i].witness = script.Witness([sig.serialize()])
+        tx.vin[i].witness = script.witness_p2wpkh(sig, pub)
     return tx, fee
 
 
@@ -354,15 +363,13 @@ def _to_sign(message: str, spk: str) -> Transaction:
 
 
 def sign_message(key: ec.PrivateKey, message: str) -> str:
-    spk = key_spk(key)
-    tx = _to_sign(message, spk)
-    sig = key.taproot_tweak(b"").schnorr_sign(
-        tx.sighash_taproot(0, [script.Script(bytes.fromhex(spk))], [0], SIGHASH.DEFAULT)).serialize()
-    return "smp" + base64.b64encode(script.Witness([sig]).serialize()).decode()
+    pub = key.get_public_key()
+    sig = key.sign(_to_sign(message, key_spk(key)).sighash_segwit(0, script.p2pkh(pub), 0, SIGHASH.ALL))
+    return "smp" + base64.b64encode(script.witness_p2wpkh(sig, pub).serialize()).decode()
 
 
 def verify_message(spk: str, message: str, signature: str) -> bool:
-    """bc1p and bc1q addresses with one key, so hardware wallets that sign BIP 322 work too."""
+    """bc1q and bc1p addresses with one key, so hardware wallets that sign BIP 322 work too."""
     try:
         raw = base64.b64decode(signature.strip().removeprefix("smp"), validate=True)
         stream = BytesIO(raw)
@@ -463,7 +470,7 @@ def load(src: Explorer, a) -> tuple[Tile, list[Step], int]:
     txid, serial = a.txid.lower(), a.serial
     if not TXID_RE.match(txid):
         raise OwnerError("TXID must be the 64 characters of the birth transaction")
-    tile, tip = read_birth(src.tx(txid), serial), src.tip()
+    tile, tip = src.birth(txid, serial), src.tip()
     return tile, advance(src, tile, [], tip), tip
 
 
@@ -567,6 +574,9 @@ def cmd_move(src: Explorer, a) -> int:
         raise OwnerError(f"the fee would be {fee} sats, above {a.max_fee} (--max-fee)")
     print(f"Tile {tile.batch} {tile.serial}\n  from {address(s.spk, a.network)}\n  to   {a.to}\n"
           f"  fee  {fee} sats ({rate:g} sat/vB), paid from the coin; {tx.vout[0].value} sats stay with the tile")
+    if to.startswith("5120"):
+        print("  note: a bc1p address shows its public key while the coin lies there. A bc1q address hides it, which is "
+              "safer\n        against quantum computers")
     if note:
         print(f"  note {note!r}: public, for ever")
     raw = tx.serialize().hex()
@@ -622,8 +632,8 @@ def cmd_watch(src: Explorer, a) -> int:
             raise OwnerError(f"{a.state} is for {state['network']}")
     for txid, serial in a.add or []:
         if not any((r["tile"]["txid"], r["tile"]["serial"]) == (txid, serial) for r in state["tiles"]):
-            birth = src.tx(txid)
-            state["tiles"].append({"tile": asdict(read_birth(birth, serial)), "steps": [], "checked": birth.height - 1})
+            tile = src.birth(txid, serial)
+            state["tiles"].append({"tile": asdict(tile), "steps": [], "checked": tile.height - 1})
             save(a.state, state)
     if a.webhook:
         secret = os.environ.get("TILE_WATCH_SECRET", "")

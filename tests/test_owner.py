@@ -10,7 +10,7 @@ from owner import Out, Step, Tx
 
 UID = "04DE5F1EACC040"
 MAKER, OTHER, A, B = "0014" + "11" * 20, "0014" + "22" * 20, "5120" + "33" * 32, "5120" + "44" * 32
-WORDS = "abandon " * 11 + "about"          # the public test words of BIP39 and BIP86
+WORDS = "abandon " * 11 + "about"          # the public test words of BIP39 and BIP84
 
 
 def note(text):
@@ -50,6 +50,12 @@ def test_opening():
     assert opened("BNZR btc-09 owners\nown 001 0") is None                  # the note itself can't hold it
     assert opened("BNZR btc-09 owners\nown 001 7") is None                  # no such output
     assert opened("BNZR btc-09 owners\nown 002 1\nown 001 1") is None       # one coin, one tile
+    two = [note("BNZR btc-08 owners\nown 001 2"), note("BNZR btc-09 owners\nown 001 2"), Out(5000, A)]
+    assert owner.opening(TILE, tx(2, [("ee" * 32, 0, MAKER)], two, 11)) is None     # nor across two notes
+    assert opened("BNZR btc-09 owners\nown 001 1", height=9) is None        # before the birth
+    same_block = tx(2, [("ee" * 32, 0, MAKER)], [note("BNZR btc-09 owners\nown 001 1"), Out(5000, A)])
+    late = owner.read_birth(Tx(BIRTH.txid, BIRTH.vin, BIRTH.vout, 10, 5), "001")
+    assert owner.opening(late, same_block) is None                          # same block, but in front of the birth
     assert opened("BNZR btc-09 owners\nown 001 1", height=None) is None     # not in a block
 
 
@@ -70,11 +76,11 @@ def test_move_follows_the_input():
 
 def test_keys():
     k = owner.words_key(WORDS, "mainnet")
-    assert owner.address(owner.key_spk(k), "mainnet") == "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr"
+    assert owner.address(owner.key_spk(k), "mainnet") == "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu"
     with pytest.raises(owner.OwnerError):
         owner.words_key("abandon " * 12, "mainnet")
     # Fixed for ever: printed owner keys depend on it.
-    assert owner.address(owner.key_spk(owner.sheet_key(bytes(range(16)), UID)), "mainnet") == "bc1pdav8ha8l9up8m54q3wfg5kmcvc7sgctx6ez0l9hxf5vjdvrj6ejsvjddlg"
+    assert owner.address(owner.key_spk(owner.sheet_key(bytes(range(16)), UID)), "mainnet") == "bc1qwxpxrl3wewml7q325m6897u49xxcaxxf83exqy"
 
 
 def test_addresses():

@@ -45,9 +45,20 @@ python owner.py check TXID 001 proof.txt             checks such a proof
 
 `TXID` is the tile's birth transaction: it is on the chip and on the birth certificate. Keys are typed into a hidden prompt and never leave your computer. `--dry-run` shows the signed transaction and sends nothing.
 
-**Your own wallet works too.** `--to` takes any Bitcoin address, for example one from a hardware wallet. `owner.py new` follows BIP39 and BIP86, so Sparrow and others show the same address for the same words. In a normal wallet, freeze the tile's coin so that you don't spend it by accident, and when you pass the tile on, send that whole coin alone, to one address, with no change.
+`owner.py new` follows BIP39 and BIP84, so Sparrow and others show the same address for the same words (type: Native Segwit).
 
 **Fees** come out of the tile's coin, so an owner needs no other bitcoin. If it runs low, send some sats to the same address and add them with `--topup TXID:OUTPUT`.
+
+## With your own wallet (Sparrow, a hardware wallet)
+
+The tile's coin is a normal Bitcoin coin, so any wallet can hold it if you have its keys and can pick single coins in it. An address at an exchange doesn't work: the exchange has the keys, so it would be the owner.
+
+1. **Make a new, empty wallet for the tile**, type Native Segwit, and copy its receive address (`bc1q…`).
+2. **Get the tile into it.** A new tile: give us that address, the first coin goes straight there. A tile with a printed key: `owner.py claim TXID 001 --to THAT_ADDRESS`, once. A tile you buy: give the seller the address.
+3. **Leave the coin alone.** If the wallet has other coins, freeze the tile's coin. A wallet that spends it as money passes the tile on to whoever gets that money.
+4. **Pass it on:** pick the tile's coin and nothing else, send all of it (Max) to the one address of the next owner. One coin in, one address out, no change. The fee comes out of the coin.
+
+`python tests/try_regtest.py` does step 4 with Bitcoin Core's own wallet. Other wallets haven't been tried yet.
 
 ## Buying a tile that is already made
 
@@ -74,16 +85,26 @@ Only the owner can do the first, only the account can do the second. This proves
 A checker needs only these. `owner.py` is one; anyone can write another.
 
 0. **Birth.** The birth transaction carries `BNZR <batch> <date>` and a line `<serial> <chip UID>`. The scripts its inputs spent from are the *maker's*.
-1. **First owner.** A confirmed transaction that has an input spending from one of the maker's scripts, and an OP_RETURN note whose first line starts `BNZR <batch> ` with a line `key <serial> <output>` (the printed owner key, waiting to be claimed) or `own <serial> <output>` (the owner's own key from the start). That output, which must exist and not be an OP_RETURN, is the ownership coin. The birth transaction itself may carry the line. An output counts for the first tile that names it only. If several transactions qualify, the first on the chain counts and the others mean nothing.
+1. **First owner.** A confirmed transaction that has an input spending from one of the maker's scripts, and an OP_RETURN note whose first line starts `BNZR <batch> ` with a line `key <serial> <output>` (the printed owner key, waiting to be claimed) or `own <serial> <output>` (the owner's own key from the start). That output, which must exist and not be an OP_RETURN, is the ownership coin. The birth transaction itself may carry the line; any other must come after it on the chain. An output counts only for the first tile that names it, across all notes of the transaction. If several transactions qualify, the first on the chain counts and the others mean nothing.
 2. **Next owner.** When input number *i* of a confirmed transaction spends the ownership coin, output number *i* of that transaction is the new ownership coin. No note is needed. The first such move after a `key` line is the claim.
 3. **The end.** If there is no output *i*, or it is an OP_RETURN, the owner record has ended. Nobody can restart it.
 4. **Words.** `BNZR <batch> <serial> says <text>` in the transaction of a move is something the giver wrote. It is shown as words, never as a fact.
 
-The address of a printed owner key K (16 bytes) on chip UID (7 bytes) is the BIP86 address of the private key `tagged_hash("BNZR/owner-key/v1", K || UID)` (BIP340's tagged hash).
+The address of a printed owner key K (16 bytes) on chip UID (7 bytes) is the BIP84-style address (P2WPKH, `bc1q…`) of the private key `tagged_hash("BNZR/owner-key/v1", K || UID)` (BIP340's tagged hash).
 
 Signed sentences are BIP322 "simple" signatures of `BNZR <batch> <serial> | <text> | <date>`.
 
 **Checking by hand.** Rule 1 makes this possible on any block explorer. Open the birth transaction, open the address it was paid from, and find the first later transaction there with a `key` or `own` line for your tile. Then click from spent coin to spent coin until one is unspent. That address is the owner.
+
+## Quantum computers
+
+Everything here that has to last lies behind a hash. What signs is still an elliptic curve key, because Bitcoin accepts nothing else today.
+
+- **The records** are plain text in the blockchain, held by SHA-256. A quantum computer can't rewrite them.
+- **A coin that lies still** is on a `bc1q…` address, which shows only a hash of the public key. A quantum computer needs the key itself. `bc1p…` (taproot) addresses show it from the first day, so the tools don't make them.
+- **The key shows when it is used**: from the moment a move is sent until it is in a block, and in every `prove`. The old key owns nothing after a move, so each owner should use a fresh address. After a `prove`, the key stays known. Once quantum computers can break such keys, move the coin to a fresh address after proving.
+- **Later**: when Bitcoin accepts hash-based signatures (drafts today: BIP 360 for the addresses, BIP 363 for the signatures), the owner sends the coin to such an address with a normal `give`. Rule 2 doesn't care what kind of address it is, so the history goes on.
+- **First owners**: the maker's key is already public, because it signed the birth record. The first owner record counts, so tiles should get theirs well before such computers exist.
 
 ## What it doesn't do
 
