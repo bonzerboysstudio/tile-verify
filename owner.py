@@ -49,6 +49,7 @@ OWN_RE = re.compile(r"^(own|key) (\d{1,6}) (\d{1,4})$")
 SHEET_TAG = "BNZR/owner-key/v1"
 SMALLEST_COIN = 330        # sats; nodes do not pass on smaller outputs to these addresses
 MAX_FEE = 20_000           # sats; more than this needs --max-fee
+CATCH_UP = 144              # blocks, a day: further behind, a tile catches up from the explorer, not block by block
 MAX_NOTE = 80              # bytes, so that every node passes the note on
 SEQUENCE_RBF = 0xFFFFFFFD
 
@@ -422,8 +423,9 @@ def watch_once(state: dict, src: Optional[Explorer], rpc: Optional[CoreRpc], con
     parsed = [(Tile(**r["tile"]), [Step(**s) for s in r["steps"]], r["checked"]) for r in rows]
     if not rows:
         return 0
-    # a pruned node has only the last weeks: a tile that is further behind catches up from the explorer, once
-    oldest = chain.get("pruneheight", 0) if chain else math.inf
+    # Reading weeks of blocks takes hours, and a pruned node may not have them: a tile that far behind (a new one, or
+    # after a long break) catches up from the explorer in seconds. From then on everything is read from the node.
+    oldest = max(chain.get("pruneheight", 0), settled - CATCH_UP) if chain else math.inf
     near = [p for p in parsed if p[2] + 1 >= oldest]
     from_node = iter(advance_from_node(rpc, near, settled) if near else [])
     new = [next(from_node) if c + 1 >= oldest else advance(src, t, s, settled) for t, s, c in parsed]
