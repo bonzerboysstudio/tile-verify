@@ -13,7 +13,7 @@ Each tile gets one small Bitcoin coin of its own, a few thousand sats. **Whoever
  (signed by us)        (signed by us)          (signed with the         (signed with the
                                                 printed owner key)       owner's own key)
 ┌───────────────┐     ┌────────────────┐      ┌────────────────┐       ┌────────────────┐
-│ 001 <chip ID> │     │ own 001 1      │      │                │       │                │
+│ 001 <chip ID> │     │ key 001 1      │      │                │       │                │
 │               │ ··> │ coin ──────────┼────> │ coin ──────────┼─────> │ coin ──────────┼──> ...
 └───────────────┘     └────────────────┘      └────────────────┘       └────────────────┘
                        address of the          address of the           address of the
@@ -74,8 +74,8 @@ Only the owner can do the first, only the account can do the second. This proves
 A checker needs only these. `owner.py` is one; anyone can write another.
 
 0. **Birth.** The birth transaction carries `BNZR <batch> <date>` and a line `<serial> <chip UID>`. The scripts its inputs spent from are the *maker's*.
-1. **First owner.** A confirmed transaction that has an input spending from one of the maker's scripts, and an OP_RETURN note whose first line starts `BNZR <batch> ` with a line `own <serial> <output>`. That output, which must exist and not be an OP_RETURN, is the ownership coin. The birth transaction itself may carry the line. An output counts for the first tile that names it only. If several transactions qualify, the first on the chain counts and the others mean nothing.
-2. **Next owner.** When input number *i* of a confirmed transaction spends the ownership coin, output number *i* of that transaction is the new ownership coin. No note is needed.
+1. **First owner.** A confirmed transaction that has an input spending from one of the maker's scripts, and an OP_RETURN note whose first line starts `BNZR <batch> ` with a line `key <serial> <output>` (the printed owner key, waiting to be claimed) or `own <serial> <output>` (the owner's own key from the start). That output, which must exist and not be an OP_RETURN, is the ownership coin. The birth transaction itself may carry the line. An output counts for the first tile that names it only. If several transactions qualify, the first on the chain counts and the others mean nothing.
+2. **Next owner.** When input number *i* of a confirmed transaction spends the ownership coin, output number *i* of that transaction is the new ownership coin. No note is needed. The first such move after a `key` line is the claim.
 3. **The end.** If there is no output *i*, or it is an OP_RETURN, the owner record has ended. Nobody can restart it.
 4. **Words.** `BNZR <batch> <serial> says <text>` in the transaction of a move is something the giver wrote. It is shown as words, never as a fact.
 
@@ -83,7 +83,7 @@ The address of a printed owner key K (16 bytes) on chip UID (7 bytes) is the BIP
 
 Signed sentences are BIP322 "simple" signatures of `BNZR <batch> <serial> | <text> | <date>`.
 
-**Checking by hand.** Rule 1 makes this possible on any block explorer. Open the birth transaction, open the address it was paid from, and find the first later transaction there with an `own` line. Then click from spent coin to spent coin until one is unspent. That address is the owner.
+**Checking by hand.** Rule 1 makes this possible on any block explorer. Open the birth transaction, open the address it was paid from, and find the first later transaction there with a `key` or `own` line for your tile. Then click from spent coin to spent coin until one is unspent. That address is the owner.
 
 ## What it doesn't do
 
@@ -102,4 +102,4 @@ python owner.py watch state.json --add TXID 001 --add TXID 002      then again, 
     --webhook https://example.org/tile-owner                        send each change there
 ```
 
-It reports a change after 3 blocks, as JSON: `{"id", "event": "tile.opened" | "tile.moved" | "tile.ended", "batch", "serial", "uid", "birth_txid", "txid", "vout", "block_height", "block_time", "owner_address", "says"}`. The body is signed: `X-Tile-Signature: sha256=<HMAC-SHA256 with TILE_WATCH_SECRET>`. If the receiver is down, the event is sent again on the next run; `id` stays the same.
+It reports a change after 3 blocks, as JSON: `{"id", "event": "tile.ready" | "tile.owned" | "tile.claimed" | "tile.passed" | "tile.ended", "batch", "serial", "uid", "birth_txid", "txid", "vout", "block_height", "block_time", "owner_address", "says"}`. The body is signed: `X-Tile-Signature: sha256=<HMAC-SHA256 with TILE_WATCH_SECRET>`. If the receiver is down, the event is sent again on the next run; `id` stays the same.

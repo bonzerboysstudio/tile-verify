@@ -45,7 +45,7 @@ NETS = {"mainnet": "main", "signet": "signet", "regtest": "regtest"}
 API = {"mainnet": "https://mempool.space", "signet": "https://mempool.space/signet", "regtest": None}
 TXID_RE = re.compile(r"^[0-9a-f]{64}$")
 UID_RE = re.compile(r"^[0-9A-F]{14}$")
-OWN_RE = re.compile(r"^own (\d{1,6}) (\d{1,4})$")
+OWN_RE = re.compile(r"^(own|key) (\d{1,6}) (\d{1,4})$")
 SHEET_TAG = "BNZR/owner-key/v1"
 SMALLEST_COIN = 330        # sats; nodes do not pass on smaller outputs to these addresses
 MAX_FEE = 20_000           # sats; more than this needs --max-fee
@@ -86,7 +86,7 @@ class Tile:
 
 @dataclass
 class Step:
-    kind: str               # "opened", "moved" or "ended"
+    kind: str               # "ready" (printed key), "owned" (own key), "claimed", "passed" or "ended"
     txid: str
     vout: int
     height: int
@@ -129,8 +129,9 @@ def read_birth(tx: Tx, serial: str) -> Tile:
 
 
 def opening(tile: Tile, tx: Tx) -> Optional[Step]:
-    """Rule 1. A note 'BNZR <batch> ...' with a line 'own <serial> <output>', signed by the maker of the birth record:
-    in the birth transaction itself or in a later one. The caller takes the first one on the chain."""
+    """Rule 1. A note 'BNZR <batch> ...' with a line 'own <serial> <output>' (the owner's own key) or
+    'key <serial> <output>' (the printed key, to be claimed), signed by the maker of the birth record: in the birth
+    transaction itself or in a later one. The caller takes the first one on the chain."""
     if tx.height is None:
         return None
     if tx.txid != tile.txid and not any(spk in tile.maker for _, _, spk in tx.vin):
@@ -142,12 +143,12 @@ def opening(tile: Tile, tx: Tx) -> Optional[Step]:
         taken = set()
         for ln in lines[1:]:
             m = OWN_RE.match(ln)
-            if not m or int(m[2]) in taken or not can_hold(tx, int(m[2])):
+            if not m or int(m[3]) in taken or not can_hold(tx, int(m[3])):
                 continue
-            taken.add(int(m[2]))
-            if m[1] == tile.serial:
-                o = tx.vout[int(m[2])]
-                return Step("opened", tx.txid, int(m[2]), tx.height, tx.pos, tx.time, o.spk, o.value)
+            taken.add(int(m[3]))
+            if m[2] == tile.serial:
+                o = tx.vout[int(m[3])]
+                return Step("ready" if m[1] == "key" else "owned", tx.txid, int(m[3]), tx.height, tx.pos, tx.time, o.spk, o.value)
     return None
 
 
@@ -161,7 +162,8 @@ def move(tile: Tile, last: Step, tx: Tx) -> Optional[Step]:
                 return Step("ended", tx.txid, i, tx.height, tx.pos, tx.time)
             said = next((n.split(" says ", 1)[1] for n in notes(tx)
                          if n.startswith(f"BNZR {tile.batch} {tile.serial} says ")), "")
-            return Step("moved", tx.txid, i, tx.height, tx.pos, tx.time, tx.vout[i].spk, tx.vout[i].value, said)
+            return Step("claimed" if last.kind == "ready" else "passed", tx.txid, i, tx.height, tx.pos, tx.time,
+                        tx.vout[i].spk, tx.vout[i].value, said)
     return None
 
 
@@ -482,14 +484,18 @@ def cmd_who(src: Explorer, a) -> int:
         return 0
     print(f"Tile {tile.serial} of batch {tile.batch}, chip {tile.uid}")
     for s in steps:
-        what = {"opened": "first owner recorded", "moved": "passed on", "ended": "RECORD ENDED"}[s.kind]
-        print(f"  block {s.height}  {day(s.time)}  {what}" + (f" to {address(s.spk, a.network)}" if s.spk else ""))
+        what = {"ready": "ready to claim", "owned": "first owner", "claimed": "claimed", "passed": "passed on",
+                "ended": "RECORD ENDED"}[s.kind]
+        print(f"  block {s.height}  {day(s.time)}  {what:<14}  {address(s.spk, a.network) if s.spk else ''}".rstrip())
         if s.note:
             print(f"      the giver wrote: {json.dumps(s.note, ensure_ascii=False)} (words, not a proof)")
     s = current(tile, steps)
     n = tip - s.height + 1
     print(f"Owner today: {address(s.spk, a.network)}\n  {n} confirmation{'s' * (n != 1)}"
           + ("" if n >= 6 else "; wait for 6 before you pay for a tile"))
+    if s.kind == "ready":
+        print("  NOT CLAIMED YET: that is the printed owner key. Whoever has it can claim the tile, and Bonzer Boys "
+              "has a sealed copy.")
     if waiting:
         print(f"  WAITING: transaction {waiting.txid} wants to pass it on and is not in a block yet")
     return 0

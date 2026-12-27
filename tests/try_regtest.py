@@ -142,10 +142,10 @@ def main():
         step("The maker records the printed key as the first owner")
         _, out, _ = cli("address", UID, typed=SHEET.hex() + "\n")
         expect(out.strip() == printed, "the sheet's address is " + printed)
-        opened = send(coin_at(maker, 0.001), [note("BNZR tst-01 owners\nown 001 1"), {printed: 0.00005}, {maker: 0.0009}])
+        opened = send(coin_at(maker, 0.001), [note("BNZR tst-01 owners\nkey 001 1"), {printed: 0.00005}, {maker: 0.0009}])
         mine()
         code, out, _ = cli("who", birth, "001")
-        expect(code == 0 and f"Owner today: {printed}" in out, "tile 001 belongs to the printed key")
+        expect(code == 0 and f"Owner today: {printed}" in out and "NOT CLAIMED YET" in out, "tile 001 is ready to claim")
 
         step("The maker tries to name another first owner afterwards")
         again = next(u for u in wallet.call("listunspent", [1, 999, [maker]]) if u["txid"] == opened)

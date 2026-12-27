@@ -40,6 +40,9 @@ def opened(text, spk=MAKER, outs=(Out(5000, A), Out(5000, B)), height=11):
 
 def test_opening():
     assert opened("BNZR btc-09 owners\nown 001 1").spk == A
+    assert opened("BNZR btc-09 owners\nown 001 1").kind == "owned"
+    assert opened("BNZR btc-09 owners\nkey 001 1").kind == "ready"
+    assert opened("BNZR btc-09 owners\nown 001 1 x") is None
     assert opened("BNZR btc-09 owners\nown 002 1\nown 001 2").spk == B
     assert opened("BNZR btc-09 owners\nown 001 1", spk=OTHER) is None       # not the maker
     assert opened("BNZR btc-08 owners\nown 001 1") is None                  # another batch
@@ -51,9 +54,11 @@ def test_opening():
 
 
 def test_move_follows_the_input():
-    s = Step("opened", "aa" * 32, 1, 11, 0, None, A, 5000)
+    s = Step("ready", "aa" * 32, 1, 11, 0, None, A, 5000)
     coin, fee = ("aa" * 32, 1, A), ("bb" * 32, 0, OTHER)
     assert owner.move(TILE, s, tx(3, [coin], [Out(1, B)])).spk == B
+    assert owner.move(TILE, s, tx(3, [coin], [Out(1, B)])).kind == "claimed"
+    assert owner.move(TILE, Step("owned", "aa" * 32, 1, 11, 0, None, A, 5000), tx(3, [coin], [Out(1, B)])).kind == "passed"
     assert owner.move(TILE, s, tx(3, [fee, coin], [Out(1, OTHER), Out(1, B)])).spk == B
     assert owner.move(TILE, s, tx(3, [fee, coin], [Out(1, B)])).kind == "ended"
     assert owner.move(TILE, s, tx(3, [coin], [note("hello")])).kind == "ended"
