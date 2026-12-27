@@ -1,0 +1,27 @@
+# The watcher next to a Bitcoin node that runs in Docker (here: BTCPay Server's). It only reads blocks and makes
+# outgoing calls: no port is opened, no key is needed. Copy .env.example to .env, fill it in, then
+#   docker compose -f watch/compose.yml up -d --build
+services:
+  tile-watch:
+    build: { context: .., dockerfile: watch/Dockerfile }
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    environment:
+      TILE_WATCH_SECRET: ${TILE_WATCH_SECRET:?}
+    command:
+      - --node=http://${NODE_USER:?}:${NODE_PASSWORD:?}@${NODE_HOST:?}
+      - --list=${TILE_LIST_URL:?}
+      - --webhook=${TILE_WEBHOOK_URL:?}
+      - --ping=${PING_URL:-}
+      - --every=300
+      - --confirmations=3
+    volumes: ["state:/state"]
+    networks: [node]
+    logging: { driver: json-file, options: { max-size: 5m, max-file: "3" } }
+volumes:
+  state:
+networks:
+  node: { external: true, name: "${NODE_NETWORK:?}" }

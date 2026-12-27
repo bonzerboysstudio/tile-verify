@@ -122,3 +122,43 @@ def test_bip322():
     assert owner.parse_proof(f"{line}\n\n addr \n{sig}\n") == (line, "addr", sig)
     for junk in ("", "smp", "smp!!", sig[:-8], sig + "AAAA"):
         assert not owner.verify_message(owner.key_spk(k), line, junk)
+
+
+def test_watch_a_pruned_node():
+    """Tile 001 is older than the blocks the node still has: it catches up from the explorer, 002 from the node."""
+    second = owner.read_birth(BIRTH, "002")
+    asked = []
+
+    class Node:
+        def call(self, method, params):
+            asked.append((method, *params))
+            return {"getblockchaininfo": {"blocks": 52, "pruneheight": 40}, "getblockhash": "h",
+                    "getblock": {"tx": [], "time": 0}}[method]
+
+    class Src:
+        def tx(self, txid):
+            return BIRTH
+
+        def first_opening(self, tile, max_height):
+            assert (tile.serial, max_height) == ("001", 50)
+            return Step("ready", "aa" * 32, 1, 20, 0, 0, A, 5000)
+
+        def spender(self, txid, vout):
+            return None
+
+    state = {"tiles": [{"tile": owner.asdict(TILE), "steps": [], "checked": 9},
+                       {"tile": owner.asdict(second), "steps": [], "checked": 48}]}
+    got = []
+    assert owner.watch_once(state, Src(), Node(), 3, "mainnet", got.append) == 1
+    assert (got[0]["serial"], got[0]["event"]) == ("001", "tile.ready")
+    assert [r["checked"] for r in state["tiles"]] == [50, 50]
+    assert [p[1] for p in asked if p[0] == "getblockhash"] == [49, 50]
+
+
+def test_list_of_tiles():
+    t = "ab" * 32
+    assert owner.tiles_to_watch({"tiles": [{"txid": t, "serial": "001"}, {"txid": "x", "serial": "1"}, 5,
+                                           {"txid": t, "serial": "1; rm"}, {"txid": t}]}) == [(t, "001")]
+    for bad in ([], {}, {"tiles": 3}):
+        with pytest.raises(owner.OwnerError):
+            owner.tiles_to_watch(bad)

@@ -16,6 +16,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from functools import partial
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -237,6 +238,14 @@ def main():
             n = len(got)
             cli("watch", f, *hook, *extra, env=env)
             expect(len(got) == n, f"{name}: nothing is sent twice")
+        (Path(tmp) / "list.json").write_text(json.dumps({"tiles": [{"txid": birth, "serial": "001"}, {"txid": "00" * 32, "serial": "009"},
+                                                                   {"txid": birth, "serial": "002"}]}))
+        files = http.server.ThreadingHTTPServer(("127.0.0.1", 8098), partial(http.server.SimpleHTTPRequestHandler, directory=tmp))
+        threading.Thread(target=files.serve_forever, daemon=True).start()
+        got.clear()
+        code, _, err = cli("watch", f"{tmp}/list-state.json", "--list", "http://127.0.0.1:8098/list.json", *hook, "--node", RPC, env=env)
+        expect(len(got) == 4 and code == 2 and "009" in err, "tiles from a list: the one that is wrong is named, the others are watched")
+        files.shutdown()
         expect(runs["explorer"] == runs["own node"] and len(runs["explorer"]) == 4, "both ways report the same")
         for r in runs["own node"]:
             print("      block %s  %s  tile %s  %s" % r)

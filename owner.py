@@ -416,12 +416,17 @@ def watch_once(state: dict, src: Optional[Explorer], rpc: Optional[CoreRpc], con
                deliver) -> int:
     """Finds new steps for every tile in `state`, hands each to `deliver`, and only then remembers it, so a webhook
     that was down gets the event on the next run. A receiver uses `id` to ignore repeats."""
-    settled = (rpc.call("getblockcount", []) if rpc else src.tip()) - confirmations + 1
+    chain = rpc.call("getblockchaininfo", []) if rpc else None
+    settled = (chain["blocks"] if chain else src.tip()) - confirmations + 1
     rows = [r for r in state["tiles"] if r["checked"] < settled]
     parsed = [(Tile(**r["tile"]), [Step(**s) for s in r["steps"]], r["checked"]) for r in rows]
     if not rows:
         return 0
-    new = advance_from_node(rpc, parsed, settled) if rpc else [advance(src, t, s, settled) for t, s, _ in parsed]
+    # a pruned node has only the last weeks: a tile that is further behind catches up from the explorer, once
+    oldest = chain.get("pruneheight", 0) if chain else math.inf
+    near = [p for p in parsed if p[2] + 1 >= oldest]
+    from_node = iter(advance_from_node(rpc, near, settled) if near else [])
+    new = [next(from_node) if c + 1 >= oldest else advance(src, t, s, settled) for t, s, c in parsed]
     count = 0
     for r, (tile, _, _), steps in zip(rows, parsed, new):
         for s in steps:
@@ -433,6 +438,26 @@ def watch_once(state: dict, src: Optional[Explorer], rpc: Optional[CoreRpc], con
             count += 1
         r["checked"] = settled
     return count
+
+
+def tiles_to_watch(j) -> list[tuple[str, str]]:
+    """A list published by whoever makes the tiles: {"tiles": [{"txid": "...", "serial": "001"}]}. It is only a hint
+    where to look: each tile is then read from its birth transaction, and nothing is ever dropped from the state."""
+    rows = j.get("tiles") if isinstance(j, dict) else None
+    if not isinstance(rows, list):
+        raise OwnerError("the list of tiles has no 'tiles'")
+    return [(r["txid"], r["serial"]) for r in rows if isinstance(r, dict) and TXID_RE.match(str(r.get("txid")))
+            and re.fullmatch(r"\d{1,6}", str(r.get("serial")))]
+
+
+def fetch(url: str):
+    import requests
+    try:
+        r = requests.get(url, timeout=20)
+        r.raise_for_status()
+        return r
+    except requests.RequestException as e:
+        raise OwnerError(f"{url.split('?')[0]} does not answer ({e.__class__.__name__})") from e
 
 
 def webhook(url: str, secret: bytes, session=None):
@@ -630,11 +655,14 @@ def cmd_watch(src: Explorer, a) -> int:
             state = json.load(f)
         if state["network"] != a.network:
             raise OwnerError(f"{a.state} is for {state['network']}")
-    for txid, serial in a.add or []:
+
+    def add(txid, serial):
         if not any((r["tile"]["txid"], r["tile"]["serial"]) == (txid, serial) for r in state["tiles"]):
             tile = src.birth(txid, serial)
             state["tiles"].append({"tile": asdict(tile), "steps": [], "checked": tile.height - 1})
             save(a.state, state)
+    for txid, serial in a.add or []:
+        add(txid, serial)
     if a.webhook:
         secret = os.environ.get("TILE_WATCH_SECRET", "")
         if len(secret) < 32:
@@ -646,7 +674,21 @@ def cmd_watch(src: Explorer, a) -> int:
     rpc = CoreRpc(a.node, timeout=120) if a.node else None
     while True:
         try:
+            problem = None
+            if a.list:      # a list that is down, or a tile in it that cannot be read yet, must not stop the others
+                try:
+                    for txid, serial in tiles_to_watch(fetch(a.list).json()):
+                        try:
+                            add(txid, serial)
+                        except (OwnerError, VerifyError) as e:
+                            problem = OwnerError(f"tile {serial} of {txid[:8]}: {e}")
+                except (OwnerError, ValueError) as e:
+                    problem = OwnerError(f"list of tiles: {e}")
             watch_once(state, src, rpc, a.confirmations, a.network, deliver)
+            if problem:
+                raise problem
+            if a.ping:
+                fetch(a.ping)
         except (OwnerError, VerifyError, OSError) as e:
             if not a.every:
                 raise
@@ -690,6 +732,8 @@ def parser() -> argparse.ArgumentParser:
     s = add("watch", cmd_watch, tile=False)
     s.add_argument("state", metavar="STATE.json")
     s.add_argument("--add", nargs=2, action="append", metavar=("TXID", "SERIAL"))
+    s.add_argument("--list", metavar="URL", help='also watch the tiles in this JSON: {"tiles": [{"txid", "serial"}]}')
+    s.add_argument("--ping", metavar="URL", help="open this address after each round without a problem (for a monitor)")
     s.add_argument("--node", metavar="URL", help="read the blocks from your own Bitcoin Core (a pruned one is fine)")
     s.add_argument("--webhook", metavar="URL", help="send each change there; without it they are printed")
     s.add_argument("--confirmations", type=int, default=3)

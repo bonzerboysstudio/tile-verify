@@ -121,6 +121,9 @@ Everything here that has to last lies behind a hash. What signs is still an elli
 python owner.py watch state.json --add TXID 001 --add TXID 002      then again, or with --every 60
     --node http://user:pass@127.0.0.1:8332                          read blocks from your own Bitcoin Core, pruned is fine
     --webhook https://example.org/tile-owner                        send each change there
+    --list https://example.org/tiles.json                           also watch every tile in this list, new ones too
 ```
+
+A pruned node has only the last weeks of blocks. A tile that is further behind catches up from the explorer once; from then on every change is read from your own node. The list is JSON, `{"tiles": [{"txid": "…", "serial": "001"}]}`, and only says where to look: each tile is read from its birth transaction, and a tile that is once watched stays watched. As a container next to a node in Docker: `watch/compose.yml`.
 
 It reports a change after 3 blocks, as JSON: `{"id", "event": "tile.ready" | "tile.owned" | "tile.claimed" | "tile.passed" | "tile.ended", "batch", "serial", "uid", "birth_txid", "txid", "vout", "block_height", "block_time", "owner_address", "says"}`. The body is signed: `X-Tile-Signature: sha256=<HMAC-SHA256 with TILE_WATCH_SECRET>`. If the receiver is down, the event is sent again on the next run; `id` stays the same.
