@@ -155,6 +155,24 @@ def test_watch_a_pruned_node():
     assert [p[1] for p in asked if p[0] == "getblockhash"] == [49, 50]
 
 
+def test_watch_does_not_read_weeks_of_blocks():
+    class Node:
+        def call(self, method, params):
+            assert method == "getblockchaininfo", "a tile far behind is not read block by block"
+            return {"blocks": 5000}
+
+    class Src:
+        def tx(self, txid):
+            return BIRTH
+
+        def first_opening(self, tile, max_height):
+            return None
+
+    state = {"tiles": [{"tile": owner.asdict(TILE), "steps": [], "checked": 9}]}
+    assert owner.watch_once(state, Src(), Node(), 3, "mainnet", None) == 0
+    assert state["tiles"][0]["checked"] == 4998
+
+
 def test_list_of_tiles():
     t = "ab" * 32
     assert owner.tiles_to_watch({"tiles": [{"txid": t, "serial": "001"}, {"txid": "x", "serial": "1"}, 5,
