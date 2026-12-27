@@ -162,6 +162,7 @@ def main():
             return " ".join(words), next(w for w in out.split() if w.startswith("bcrt1q"))
         kw, ka = new_key()
         bw, ba = new_key()
+        expect(ba in cli("words", typed=bw + "\n")[1], "the words from the paper show the same address")
         code, _, err = cli("claim", birth, "001", "--to", ka, "--fee-rate", "2", typed="ff" * 16 + "\ny\n")
         expect(code == 2 and "wrong key" in err, "refused with a wrong printed key")
         code, out, err = cli("claim", birth, "001", "--to", ka, "--fee-rate", "2", "--say", "@tester",

@@ -3,6 +3,7 @@
 
     owner.py who    TXID SERIAL                       the history and the owner's address today
     owner.py new                                      make your own key: 24 words, shown once, saved nowhere
+    owner.py words                                    are the words on paper right? shows the address they belong to
     owner.py claim  TXID SERIAL --to ADDRESS          move the tile from the printed owner key to your address
     owner.py give   TXID SERIAL --to ADDRESS          pass the tile on (asks for your 24 words)
     owner.py prove  TXID SERIAL --say "I am @me on X" sign a sentence with the owner's key; nothing goes on chain
@@ -547,6 +548,13 @@ def cmd_new(src, a) -> int:
     return 0
 
 
+def cmd_words(src, a) -> int:
+    words = getpass.getpass("Your 24 words, with spaces (not shown): ")
+    print(f"These words belong to:\n\n   {address(key_spk(words_key(words, a.network)), a.network)}\n\n"
+          "The same address as before? Then the paper is right.")
+    return 0
+
+
 def ask_sheet(tile_uid: str) -> ec.PrivateKey:
     k = re.sub(r"\s", "", getpass.getpass("Owner key from the printed sheet (32 characters, not shown): "))
     if not re.fullmatch(r"[0-9a-fA-F]{32}", k):
@@ -718,6 +726,7 @@ def parser() -> argparse.ArgumentParser:
         return s
     add("who", cmd_who).add_argument("--json", action="store_true")
     add("new", cmd_new, tile=False)
+    add("words", cmd_words, tile=False)
     add("address", cmd_address, tile=False).add_argument("uid", metavar="UID")
     for name in ("claim", "give"):
         s = add(name, cmd_move)
