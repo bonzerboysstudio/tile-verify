@@ -78,7 +78,7 @@ The buyer makes a key first and gives us only the address. The first owner's coi
 
 Bitcoin knows keys, not people. To tie a name to a tile, the link has to go both ways:
 
-1. The owner's key signs a sentence that names the account: `prove --say "I am @me on X"`. It is three lines and fits in one post.
+1. The owner's key signs a sentence that names the account: `prove --say "I am @me on X"`. It is three lines and fits in one post. Write the name exactly as X shows it, capital letters too: X changes it otherwise, and lines copied from the post no longer fit the signature.
 2. The account posts those three lines.
 
 Only the owner can do the first, only the account can do the second. This proves the account and the key belong together, not what is in a passport. It is voluntary and can be done again any time. `claim --say "@me"` also writes the words into the block, but there they can never be removed, and they prove nothing until the account posts the signature.
