@@ -180,3 +180,14 @@ def test_list_of_tiles():
     for bad in ([], {}, {"tiles": 3}):
         with pytest.raises(owner.OwnerError):
             owner.tiles_to_watch(bad)
+
+
+def test_words_on_paper(monkeypatch, capsys):
+    """The BIP84 test words show the BIP84 test address; a wrong word is refused."""
+    words = "abandon " * 11 + "about"
+    monkeypatch.setattr(owner.getpass, "getpass", lambda _: words)
+    assert owner.main(["words"]) == 0
+    out = capsys.readouterr().out
+    assert "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu" in out and "abandon" not in out
+    monkeypatch.setattr(owner.getpass, "getpass", lambda _: "abandon " * 12)
+    assert owner.main(["words"]) == 2

@@ -1,6 +1,6 @@
 # Who owns a tile
 
-Status: draft 1, December 2026. Tried from start to end on a private Bitcoin test network (`python tests/try_regtest.py`, needs Docker). No real tile uses it yet, so the rules can still change. Once the first real tile does, they can't.
+Status: version 1, December 2026. In use: BTC 001 was claimed in block 981,829 on 27 December 2026. Since a real tile depends on them, the rules below don't change any more. The whole life of a tile can be tried on a private Bitcoin test network: `python tests/try_regtest.py`, needs Docker.
 
 The birth record says that a tile exists: serial, chip, block. It doesn't say whose it is. This page adds that, with nothing but Bitcoin: no Bonzer Boys server, no account, no company that has to stay in business.
 
@@ -37,6 +37,7 @@ pip install -r requirements-owner.txt
 
 python owner.py who   TXID 001                       who owns it, and the history
 python owner.py new                                  make your own key: 24 words, write them on paper
+python owner.py words                                are the words on paper right?
 python owner.py claim TXID 001 --to YOUR_ADDRESS     asks for the printed owner key
 python owner.py give  TXID 001 --to THEIR_ADDRESS    asks for your 24 words
 python owner.py prove TXID 001 --say "I am @me on X" asks for your 24 words; nothing goes on chain
@@ -61,6 +62,8 @@ The tile's coin is a normal Bitcoin coin, so any wallet can hold it if you have 
 `python tests/try_regtest.py` does step 4 with Bitcoin Core's own wallet. Other wallets haven't been tried yet.
 
 ## Buying a tile that is already made
+
+Every command, step by step: [PASS-IT-ON.md](PASS-IT-ON.md).
 
 1. The buyer makes a key and gives the seller the address.
 2. The seller shows the tile, and signs a sentence that the buyer picks (`prove --say "for Sam, Tuesday"`). The buyer runs `check`. Now the buyer knows that this person owns it today.
