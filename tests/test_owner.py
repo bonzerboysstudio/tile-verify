@@ -155,6 +155,32 @@ def test_watch_a_pruned_node():
     assert [p[1] for p in asked if p[0] == "getblockhash"] == [49, 50]
 
 
+def test_watch_an_explorer_that_is_down_holds_up_nobody_else():
+    """001 needs the explorer, which fails; 002 comes from the node and is reported all the same."""
+    second = owner.read_birth(BIRTH, "002")
+    step = Step("ready", "aa" * 32, 1, 50, 0, 0, A, 5000)
+
+    class Node:
+        def call(self, method, params):
+            return {"blocks": 5000}
+
+    class Src:
+        def tx(self, txid):
+            raise owner.VerifyError("could not reach the explorer")
+
+    state = {"tiles": [{"tile": owner.asdict(TILE), "steps": [], "checked": 9},
+                       {"tile": owner.asdict(second), "steps": [], "checked": 4997}]}
+    got, real = [], owner.advance_from_node
+    owner.advance_from_node = lambda rpc, tiles, tip: [[step]]
+    try:
+        with pytest.raises(owner.OwnerError, match="001: could not reach"):
+            owner.watch_once(state, Src(), Node(), 3, "mainnet", got.append)
+    finally:
+        owner.advance_from_node = real
+    assert [e["serial"] for e in got] == ["002"]
+    assert [r["checked"] for r in state["tiles"]] == [9, 4998]          # 001 is tried again on the next run
+
+
 def test_watch_does_not_read_weeks_of_blocks():
     class Node:
         def call(self, method, params):

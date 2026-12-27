@@ -427,11 +427,25 @@ def watch_once(state: dict, src: Optional[Explorer], rpc: Optional[CoreRpc], con
     # Reading weeks of blocks takes hours, and a pruned node may not have them: a tile that far behind (a new one, or
     # after a long break) catches up from the explorer in seconds. From then on everything is read from the node.
     oldest = max(chain.get("pruneheight", 0), settled - CATCH_UP) if chain else math.inf
-    near = [p for p in parsed if p[2] + 1 >= oldest]
-    from_node = iter(advance_from_node(rpc, near, settled) if near else [])
-    new = [next(from_node) if c + 1 >= oldest else advance(src, t, s, settled) for t, s, c in parsed]
-    count = 0
-    for r, (tile, _, _), steps in zip(rows, parsed, new):
+    both = list(zip(rows, parsed))
+    near = [(r, p) for r, p in both if p[2] + 1 >= oldest]
+    far = [(r, p) for r, p in both if p[2] + 1 < oldest]
+
+    def found():        # the node's tiles first: an explorer that is down must not hold them up
+        if near:
+            for (r, p), steps in zip(near, advance_from_node(rpc, [p for _, p in near], settled)):
+                yield r, p[0], steps
+        for r, (tile, steps, _) in far:
+            if rpc:
+                log(f"tile {tile.batch} {tile.serial}: catching up from the explorer")
+            try:
+                new = advance(src, tile, steps, settled)
+            except (OwnerError, VerifyError, ValueError) as e:
+                failed.append(f"tile {tile.batch} {tile.serial}: {e}")
+                continue
+            yield r, tile, new
+    count, failed = 0, []
+    for r, tile, steps in found():
         for s in steps:
             deliver({"id": f"{s.txid}:{s.vout}:{tile.batch}:{tile.serial}", "event": f"tile.{s.kind}",
                      "batch": tile.batch, "serial": tile.serial, "uid": tile.uid, "birth_txid": tile.txid,
@@ -439,8 +453,25 @@ def watch_once(state: dict, src: Optional[Explorer], rpc: Optional[CoreRpc], con
                      "owner_address": address(s.spk, network) if s.spk else None, "says": s.note or None})
             r["steps"].append(asdict(s))
             count += 1
+            if rpc:
+                log(f"tile {tile.batch} {tile.serial}: {s.kind} in block {s.height}, reported")
         r["checked"] = settled
+    if failed:          # these stay where they were and are tried again on the next run
+        raise OwnerError("; ".join(failed))
     return count
+
+
+def log(line: str) -> None:
+    print(f"{time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime())} {line}", file=sys.stderr, flush=True)
+
+
+def patient(session) -> None:
+    """Public explorers hang up or say 'too many requests' now and then: ask again a few times, a little later."""
+    from requests.adapters import HTTPAdapter
+    from urllib3.util import Retry
+    session.mount("https://", HTTPAdapter(max_retries=Retry(
+        total=4, backoff_factor=2, status_forcelist=(429, 502, 503, 504), allowed_methods=("GET",),
+        raise_on_status=False, respect_retry_after_header=False)))
 
 
 def tiles_to_watch(j) -> list[tuple[str, str]]:
@@ -682,6 +713,7 @@ def cmd_watch(src: Explorer, a) -> int:
         def deliver(e):
             print(json.dumps(e), flush=True)
     rpc = CoreRpc(a.node, timeout=120) if a.node else None
+    patient(src.api.session)
     while True:
         try:
             problem = None
@@ -702,7 +734,7 @@ def cmd_watch(src: Explorer, a) -> int:
         except (OwnerError, VerifyError, OSError) as e:
             if not a.every:
                 raise
-            print(f"{e}; trying again in {a.every} s", file=sys.stderr, flush=True)
+            log(f"{e}; trying again in {a.every} s")
         finally:
             save(a.state, state)
         if not a.every:
