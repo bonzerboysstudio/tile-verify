@@ -1,0 +1,105 @@
+# Who owns a tile
+
+Status: draft 1, December 2026. Tried from start to end on a private Bitcoin test network (`python tests/try_regtest.py`, needs Docker). No real tile uses it yet, so the rules can still change. Once the first real tile does, they can't.
+
+The birth record says that a tile exists: serial, chip, block. It doesn't say whose it is. This page adds that, with nothing but Bitcoin: no Bonzer Boys server, no account, no company that has to stay in business.
+
+## The idea
+
+Each tile gets one small Bitcoin coin of its own, a few thousand sats. **Whoever holds the key to that coin is the owner on record.** Passing the tile on means sending that coin to the next owner's address. Bitcoin already makes sure that a coin has one holder at a time, that nobody can move it without the key, and that every move is in a block for ever.
+
+```
+ birth record          first owner             claim                    sale
+ (signed by us)        (signed by us)          (signed with the         (signed with the
+                                                printed owner key)       owner's own key)
+┌───────────────┐     ┌────────────────┐      ┌────────────────┐       ┌────────────────┐
+│ 001 <chip ID> │     │ own 001 1      │      │                │       │                │
+│               │ ··> │ coin ──────────┼────> │ coin ──────────┼─────> │ coin ──────────┼──> ...
+└───────────────┘     └────────────────┘      └────────────────┘       └────────────────┘
+                       address of the          address of the           address of the
+                       printed owner key       owner's own key          buyer's own key
+```
+
+## Three secrets, three jobs
+
+| | Who has it | What it does |
+| --- | --- | --- |
+| The chip in the tile | whoever holds the tile | shows that this is the real tile |
+| The printed owner key | the owner, and a sealed copy at Bonzer Boys | checks the chip (`verify.py --owner-key`) and claims the tile, once |
+| The owner's own key, 24 words | only the owner | owns the tile and passes it on |
+
+Until a tile is claimed, anyone with the printed key can claim it, and Bonzer Boys has a copy. After the claim the printed key owns nothing: the coin has moved to a key we have never seen.
+
+## Commands
+
+```
+pip install -r requirements-owner.txt
+
+python owner.py who   TXID 001                       who owns it, and the history
+python owner.py new                                  make your own key: 24 words, write them on paper
+python owner.py claim TXID 001 --to YOUR_ADDRESS     asks for the printed owner key
+python owner.py give  TXID 001 --to THEIR_ADDRESS    asks for your 24 words
+python owner.py prove TXID 001 --say "I am @me on X" asks for your 24 words; nothing goes on chain
+python owner.py check TXID 001 proof.txt             checks such a proof
+```
+
+`TXID` is the tile's birth transaction: it is on the chip and on the birth certificate. Keys are typed into a hidden prompt and never leave your computer. `--dry-run` shows the signed transaction and sends nothing.
+
+**Your own wallet works too.** `--to` takes any Bitcoin address, for example one from a hardware wallet. `owner.py new` follows BIP39 and BIP86, so Sparrow and others show the same address for the same words. In a normal wallet, freeze the tile's coin so that you don't spend it by accident, and when you pass the tile on, send that whole coin alone, to one address, with no change.
+
+**Fees** come out of the tile's coin, so an owner needs no other bitcoin. If it runs low, send some sats to the same address and add them with `--topup TXID:OUTPUT`.
+
+## Buying a tile that is already made
+
+1. The buyer makes a key and gives the seller the address.
+2. The seller shows the tile, and signs a sentence that the buyer picks (`prove --say "for Sam, Tuesday"`). The buyer runs `check`. Now the buyer knows that this person owns it today.
+3. The seller runs `give`. Wait for 6 confirmations before the money changes hands, or use someone you both trust.
+4. The printed key goes along with the tile: it still checks the chip.
+
+## Buying a tile before it is made
+
+The buyer makes a key first and gives us only the address. The first owner's coin goes straight to it, and no printed key ever owns the tile.
+
+## "That's me"
+
+Bitcoin knows keys, not people. To tie a name to a tile, the link has to go both ways:
+
+1. The owner's key signs a sentence that names the account: `prove --say "I am @me on X"`. It is three lines and fits in one post.
+2. The account posts those three lines.
+
+Only the owner can do the first, only the account can do the second. This proves the account and the key belong together, not what is in a passport. It is voluntary and can be done again any time. `claim --say "@me"` also writes the words into the block, but there they can never be removed, and they prove nothing until the account posts the signature.
+
+## The rules, exactly
+
+A checker needs only these. `owner.py` is one; anyone can write another.
+
+0. **Birth.** The birth transaction carries `BNZR <batch> <date>` and a line `<serial> <chip UID>`. The scripts its inputs spent from are the *maker's*.
+1. **First owner.** A confirmed transaction that has an input spending from one of the maker's scripts, and an OP_RETURN note whose first line starts `BNZR <batch> ` with a line `own <serial> <output>`. That output, which must exist and not be an OP_RETURN, is the ownership coin. The birth transaction itself may carry the line. An output counts for the first tile that names it only. If several transactions qualify, the first on the chain counts and the others mean nothing.
+2. **Next owner.** When input number *i* of a confirmed transaction spends the ownership coin, output number *i* of that transaction is the new ownership coin. No note is needed.
+3. **The end.** If there is no output *i*, or it is an OP_RETURN, the owner record has ended. Nobody can restart it.
+4. **Words.** `BNZR <batch> <serial> says <text>` in the transaction of a move is something the giver wrote. It is shown as words, never as a fact.
+
+The address of a printed owner key K (16 bytes) on chip UID (7 bytes) is the BIP86 address of the private key `tagged_hash("BNZR/owner-key/v1", K || UID)` (BIP340's tagged hash).
+
+Signed sentences are BIP322 "simple" signatures of `BNZR <batch> <serial> | <text> | <date>`.
+
+**Checking by hand.** Rule 1 makes this possible on any block explorer. Open the birth transaction, open the address it was paid from, and find the first later transaction there with an `own` line. Then click from spent coin to spent coin until one is unspent. That address is the owner.
+
+## What it doesn't do
+
+- **It can't see the tile.** If a tile is stolen, the record still names the owner; the thief has a tile without its record. If an owner sells the tile and never moves the coin, the record is wrong. Only people can fix that.
+- **It is not a title deed.** What a court says about who owns an object is up to the law where you live.
+- **Nobody can reset it.** Lose the 24 words and the record stays where it is for ever.
+- **The chip can't sign for the public.** It uses a shared secret (AES), so it can convince someone who holds the printed key, but nobody else. A chip that signs with a public key could show "the tile was here" to anyone; that would be a new kind of tile.
+- **Why no zero-knowledge proof?** A signature already does that job: it shows that you have the key and gives nothing of it away. A zero-knowledge proof about the *printed* key would only show that you are the owner *or* Bonzer Boys.
+- **It is public.** Anyone can see that tile 001 moved, when, and to which address. Use a fresh address for each tile, and pay into it from nowhere you want to keep private.
+
+## Watching for new owners
+
+```
+python owner.py watch state.json --add TXID 001 --add TXID 002      then again, or with --every 60
+    --node http://user:pass@127.0.0.1:8332                          read blocks from your own Bitcoin Core, pruned is fine
+    --webhook https://example.org/tile-owner                        send each change there
+```
+
+It reports a change after 3 blocks, as JSON: `{"id", "event": "tile.opened" | "tile.moved" | "tile.ended", "batch", "serial", "uid", "birth_txid", "txid", "vout", "block_height", "block_time", "owner_address", "says"}`. The body is signed: `X-Tile-Signature: sha256=<HMAC-SHA256 with TILE_WATCH_SECRET>`. If the receiver is down, the event is sent again on the next run; `id` stays the same.

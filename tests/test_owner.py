@@ -1,0 +1,113 @@
+"""The rules of OWNERSHIP.md without a network. The whole life of a tile on real Bitcoin Core: tests/try_regtest.py."""
+import json
+from pathlib import Path
+
+import pytest
+from embit import script
+
+import owner
+from owner import Out, Step, Tx
+
+UID = "04DE5F1EACC040"
+MAKER, OTHER, A, B = "0014" + "11" * 20, "0014" + "22" * 20, "5120" + "33" * 32, "5120" + "44" * 32
+WORDS = "abandon " * 11 + "about"          # the public test words of BIP39 and BIP86
+
+
+def note(text):
+    d = text.encode()
+    return Out(0, "6a" + (bytes([len(d)]) if len(d) < 76 else bytes([76, len(d)])).hex() + d.hex())
+
+
+def tx(n, vin, vout, height=10):
+    return Tx(f"{n:064x}", vin, vout, height)
+
+
+BIRTH = tx(1, [("ff" * 32, 0, MAKER)], [note(f"BNZR btc-09 2026-12-27\n001 {UID}\n002 04A1B2C3D4E5F6"), Out(900, MAKER)])
+TILE = owner.read_birth(BIRTH, "001")
+
+
+def test_birth():
+    assert (TILE.batch, TILE.uid, TILE.maker) == ("btc-09", UID, [MAKER])
+    with pytest.raises(owner.OwnerError):
+        owner.read_birth(BIRTH, "003")
+    with pytest.raises(owner.OwnerError):
+        owner.read_birth(Tx(BIRTH.txid, BIRTH.vin, BIRTH.vout, None), "001")
+
+
+def opened(text, spk=MAKER, outs=(Out(5000, A), Out(5000, B)), height=11):
+    return owner.opening(TILE, tx(2, [("ee" * 32, 0, spk)], [note(text), *outs], height))
+
+
+def test_opening():
+    assert opened("BNZR btc-09 owners\nown 001 1").spk == A
+    assert opened("BNZR btc-09 owners\nown 002 1\nown 001 2").spk == B
+    assert opened("BNZR btc-09 owners\nown 001 1", spk=OTHER) is None       # not the maker
+    assert opened("BNZR btc-08 owners\nown 001 1") is None                  # another batch
+    assert opened("BNZR btc-09 owners\nown 002 1") is None                  # another tile
+    assert opened("BNZR btc-09 owners\nown 001 0") is None                  # the note itself can't hold it
+    assert opened("BNZR btc-09 owners\nown 001 7") is None                  # no such output
+    assert opened("BNZR btc-09 owners\nown 002 1\nown 001 1") is None       # one coin, one tile
+    assert opened("BNZR btc-09 owners\nown 001 1", height=None) is None     # not in a block
+
+
+def test_move_follows_the_input():
+    s = Step("opened", "aa" * 32, 1, 11, 0, None, A, 5000)
+    coin, fee = ("aa" * 32, 1, A), ("bb" * 32, 0, OTHER)
+    assert owner.move(TILE, s, tx(3, [coin], [Out(1, B)])).spk == B
+    assert owner.move(TILE, s, tx(3, [fee, coin], [Out(1, OTHER), Out(1, B)])).spk == B
+    assert owner.move(TILE, s, tx(3, [fee, coin], [Out(1, B)])).kind == "ended"
+    assert owner.move(TILE, s, tx(3, [coin], [note("hello")])).kind == "ended"
+    assert owner.move(TILE, s, tx(3, [fee], [Out(1, B)])) is None
+    said = owner.move(TILE, s, tx(3, [coin], [Out(1, B), note("BNZR btc-09 001 says @me")]))
+    assert said.note == "@me"
+    assert owner.move(TILE, s, tx(3, [coin], [Out(1, B), note("BNZR btc-09 002 says @me")])).note == ""
+
+
+def test_keys():
+    k = owner.words_key(WORDS, "mainnet")
+    assert owner.address(owner.key_spk(k), "mainnet") == "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr"
+    with pytest.raises(owner.OwnerError):
+        owner.words_key("abandon " * 12, "mainnet")
+    # Fixed for ever: printed owner keys depend on it.
+    assert owner.address(owner.key_spk(owner.sheet_key(bytes(range(16)), UID)), "mainnet") == "bc1pdav8ha8l9up8m54q3wfg5kmcvc7sgctx6ez0l9hxf5vjdvrj6ejsvjddlg"
+
+
+def test_addresses():
+    good = "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr"
+    assert owner.address(owner.spk_of(good, "mainnet"), "mainnet") == good
+    for bad in (good[:-1] + "q", "hello", "bcrt1pdav8ha8l9up8m54q3wfg5kmcvc7sgctx6ez0l9hxf5vjdvrj6ejskr3ysa"):
+        with pytest.raises(owner.OwnerError):
+            owner.spk_of(bad, "mainnet")
+
+
+def test_build_move():
+    k = owner.words_key(WORDS, "mainnet")
+    t, fee = owner.build_move(k, [("aa" * 32, 1, 5000), ("bb" * 32, 0, 3000)], B, 2, "BNZR btc-09 001 says hi")
+    assert t.vout[0].script_pubkey.data.hex() == B and t.vout[0].value == 8000 - fee
+    assert t.vin[0].txid.hex() == "aa" * 32
+    with pytest.raises(owner.OwnerError, match="topup"):
+        owner.build_move(k, [("aa" * 32, 1, 400)], B, 2)
+    with pytest.raises(owner.OwnerError, match="shorten"):
+        owner.build_move(k, [("aa" * 32, 1, 5000)], B, 2, "x" * 81)
+
+
+def test_bip322():
+    vectors = json.loads((Path(__file__).parent / "fixtures/bip322_basic.json").read_text())["simple"]
+    done = 0
+    for v in vectors:
+        if v["type"] not in ("p2wpkh", "p2tr"):
+            continue
+        spk = script.address_to_scriptpubkey(v["address"]).data.hex()
+        for sig in v["bip322_signatures"]:
+            assert owner.verify_message(spk, v["message"], sig)
+            assert not owner.verify_message(spk, v["message"] + ".", sig)
+            done += 1
+    assert done >= 4
+    k = owner.words_key(WORDS, "mainnet")
+    line = owner.sentence(TILE, "I am @me on X", "2026-12-27")
+    sig = owner.sign_message(k, line)
+    assert owner.verify_message(owner.key_spk(k), line, sig)
+    assert not owner.verify_message(A, line, sig)
+    assert owner.parse_proof(f"{line}\n\n addr \n{sig}\n") == (line, "addr", sig)
+    for junk in ("", "smp", "smp!!", sig[:-8], sig + "AAAA"):
+        assert not owner.verify_message(owner.key_spk(k), line, junk)
