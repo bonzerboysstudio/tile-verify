@@ -6,7 +6,7 @@ The birth record says that a tile exists: serial, chip, block. It doesn't say wh
 
 ## The idea
 
-Each tile gets one small Bitcoin coin of its own, a few thousand sats. **Whoever holds the key to that coin is the owner on record.** Passing the tile on means sending that coin to the next owner's address. Bitcoin already makes sure that a coin has one holder at a time, that nobody can move it without the key, and that every move is in a block for ever.
+Each tile gets a few thousand sats of its own, in one unspent output (Bitcoin people say UTXO, or coin; this page says coin for short). **Whoever holds the key to that coin is the owner on record.** Passing the tile on means sending those sats to the next owner's address. Bitcoin already makes sure that a coin has one holder at a time, that nobody can move it without the key, and that every move is in a block for ever.
 
 ```
  birth record          first owner             claim                    sale
@@ -26,7 +26,7 @@ Each tile gets one small Bitcoin coin of its own, a few thousand sats. **Whoever
 | --- | --- | --- |
 | The chip in the tile | whoever holds the tile | shows that this is the real tile |
 | The printed owner key | the owner, and a sealed copy at Bonzer Boys | checks the chip (`verify.py --owner-key`) and claims the tile, once |
-| The owner's own key, 24 words | only the owner | owns the tile and passes it on |
+| The owner's own key, a seed phrase of 24 words | only the owner | owns the tile and passes it on |
 
 Until a tile is claimed, anyone with the printed key can claim it, and Bonzer Boys has a copy. After the claim the printed key owns nothing: the coin has moved to a key we have never seen.
 
@@ -36,11 +36,11 @@ Until a tile is claimed, anyone with the printed key can claim it, and Bonzer Bo
 pip install -r requirements-owner.txt
 
 python owner.py who   TXID 001                       who owns it, and the history
-python owner.py new                                  make your own key: 24 words, write them on paper
+python owner.py new                                  make your own key: a seed phrase of 24 words, for paper
 python owner.py words                                are the words on paper right?
 python owner.py claim TXID 001 --to YOUR_ADDRESS     asks for the printed owner key
-python owner.py give  TXID 001 --to THEIR_ADDRESS    asks for your 24 words
-python owner.py prove TXID 001 --say "I am @me on X" asks for your 24 words; nothing goes on chain
+python owner.py give  TXID 001 --to THEIR_ADDRESS    asks for your seed phrase
+python owner.py prove TXID 001 --say "I am @me on X" asks for your seed phrase; nothing goes on chain
 python owner.py check TXID 001 proof.txt             checks such a proof
 ```
 
@@ -113,7 +113,7 @@ Everything here that has to last lies behind a hash. What signs is still an elli
 
 - **It can't see the tile.** If a tile is stolen, the record still names the owner; the thief has a tile without its record. If an owner sells the tile and never moves the coin, the record is wrong. Only people can fix that.
 - **It is not a title deed.** What a court says about who owns an object is up to the law where you live.
-- **Nobody can reset it.** Lose the 24 words and the record stays where it is for ever.
+- **Nobody can reset it.** Lose the seed phrase and the record stays where it is for ever.
 - **The chip can't sign for the public.** It uses a shared secret (AES), so it can convince someone who holds the printed key, but nobody else. A chip that signs with a public key could show "the tile was here" to anyone; that would be a new kind of tile.
 - **Why no zero-knowledge proof?** A signature already does that job: it shows that you have the key and gives nothing of it away. A zero-knowledge proof about the *printed* key would only show that you are the owner *or* Bonzer Boys.
 - **It is public.** Anyone can see that tile 001 moved, when, and to which address. Use a fresh address for each tile, and pay into it from nowhere you want to keep private.

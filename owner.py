@@ -2,10 +2,10 @@
 """Who owns a numbered Bonzer Boys tile, according to Bitcoin alone. The rules are in OWNERSHIP.md.
 
     owner.py who    TXID SERIAL                       the history and the owner's address today
-    owner.py new                                      make your own key: 24 words, shown once, saved nowhere
+    owner.py new                                      make your own key: a seed phrase, shown once, saved nowhere
     owner.py words                                    are the words on paper right? shows the address they belong to
     owner.py claim  TXID SERIAL --to ADDRESS          move the tile from the printed owner key to your address
-    owner.py give   TXID SERIAL --to ADDRESS          pass the tile on (asks for your 24 words)
+    owner.py give   TXID SERIAL --to ADDRESS          pass the tile on (asks for your seed phrase)
     owner.py prove  TXID SERIAL --say "I am @me on X" sign a sentence with the owner's key; nothing goes on chain
     owner.py check  TXID SERIAL FILE                  check such a signed sentence against today's owner
     owner.py address UID                              the address that belongs to a printed owner key
@@ -570,7 +570,7 @@ def cmd_who(src: Explorer, a) -> int:
 def cmd_new(src, a) -> int:
     words = bip39.mnemonic_from_bytes(secrets.token_bytes(32))
     addr = address(key_spk(words_key(words, a.network)), a.network)
-    print("Your 24 words. Write them on paper now, they are saved nowhere:\n")
+    print("Your seed phrase, 24 words. Write it on paper now, it is saved nowhere:\n")
     w = words.split()
     for i in range(0, 24, 4):
         print("   " + "  ".join(f"{i + k + 1:2}. {w[i + k]:<9}" for k in range(4)))
@@ -580,7 +580,7 @@ def cmd_new(src, a) -> int:
 
 
 def cmd_words(src, a) -> int:
-    words = getpass.getpass("Your 24 words, with spaces (not shown): ")
+    words = getpass.getpass("Your seed phrase, 24 words with spaces (not shown): ")
     print(f"These words belong to:\n\n   {address(key_spk(words_key(words, a.network)), a.network)}\n\n"
           "The same address as before? Then the paper is right.")
     return 0
@@ -594,7 +594,7 @@ def ask_sheet(tile_uid: str) -> ec.PrivateKey:
 
 
 def ask_words(a, spk: str) -> ec.PrivateKey:
-    words = getpass.getpass("Your 24 words, with spaces (not shown): ")
+    words = getpass.getpass("Your seed phrase, 24 words with spaces (not shown): ")
     for i in range(20):
         key = words_key(words, a.network, i)
         if key_spk(key) == spk:
