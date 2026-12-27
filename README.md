@@ -106,6 +106,10 @@ the script runs NXP's AuthenticateEV2First with key 2 (NXP AN12196, section 5.6)
 
 Keep the key private. A copied chip can't pass anyway (a new chip has its own factory UID, which is not in the record), but anyone holding your tile and your key can show it as theirs.
 
+## Who owns it (draft)
+
+`owner.py` adds an owner record to a tile, with nothing but Bitcoin: claim a tile with the printed owner key, pass it on with your own key, prove it is yours, and look up who owns it. It is a draft, tried on a private test network only; no real tile uses it yet. The idea, the commands and the exact rules: [OWNERSHIP.md](OWNERSHIP.md).
+
 ## The record format
 
 One OP_RETURN output, UTF-8 text (Plan A):
